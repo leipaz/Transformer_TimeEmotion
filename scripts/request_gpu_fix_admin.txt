@@ -1,0 +1,23 @@
+Subject: Missing /dev/nvidia-uvm on skoll — PyTorch cannot use GPUs
+
+nvidia-smi works (4x RTX 4090, driver 575.64) but CUDA apps fail with:
+  CUDA unknown error
+
+Cause: kernel module nvidia_uvm is loaded but device nodes are missing:
+  /dev/nvidia-uvm
+  /dev/nvidia-uvm-tools
+
+Please run as root on skoll:
+  nvidia-modprobe -u -c=0
+
+(Optional, persistent after boot: ensure nvidia-modprobe runs at startup or add udev rules.)
+
+User lparbaiza:
+  - no "sudo" on skoll (command not found)
+  - not in group "video" → cannot run /usr/bin/nvidia-modprobe (setuid root:video)
+Optional fixes for admin:
+  usermod -aG video lparbaiza
+  (user must log out/in or newgrp video for group to apply)
+
+After fix, user verifies with:
+  bash /export/gts_usuarios/lparbaiza/Transformer_TimeEmotion/scripts/check_gpu.sh

@@ -1,0 +1,21 @@
+# Python
+__pycache__/
+*.py[cod]
+.ipynb_checkpoints/
+
+# Virtual environments (never commit)
+.venv/
+venv/
+env/
+.env/
+trans_env/
+trans_env_old_py310_backup/
+*.egg-info/
+.vscode/
+
+# Datos locales (muy pesados para GitHub estándar)
+/data/
+
+# Artefactos de entrenamiento opcionales
+Transformer_timeseries/models/checkpoints/
+Transformer_timeseries/train_transformer/train_results/
