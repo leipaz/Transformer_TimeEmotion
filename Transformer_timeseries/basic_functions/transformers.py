@@ -83,7 +83,9 @@ class Transformer_model3(nn.Module):
         
         # Add positional encoding
         
-        pos_embed = positional_encoding(max_seq_len, d_model,batch_size)
+        pos_embed = positional_encoding(max_seq_len, d_model, batch_size).to(
+            device=x.device, dtype=x.dtype
+        )
 
         pos_embed_enc=pos_embed[:,:input_seq_len,:]
         x = x + pos_embed_enc
@@ -831,6 +833,15 @@ def train_model_RealData(model, epochs, lr, max_seq_len, d_model, dataloader_tra
     return model, train_loss, epoch_val_loss
 
 
+def _device_label(device: torch.device) -> str:
+    if device.type != 'cuda':
+        return 'cpu'
+    idx = device.index if device.index is not None else torch.cuda.current_device()
+    name = torch.cuda.get_device_name(idx)
+    visible = os.environ.get('CUDA_VISIBLE_DEVICES', '(all)')
+    return f'cuda:{idx} ({name}) [CUDA_VISIBLE_DEVICES={visible}]'
+
+
 def _training_device():
     """Pick CUDA when available and USE_CUDA=1, else CPU."""
     if os.environ.get('USE_CUDA', '1') == '0':
@@ -840,14 +851,28 @@ def _training_device():
     return torch.device('cpu')
 
 
-def train_model_HiddenStates(model, epochs, lr, max_seq_len, d_model, dataloader_train_sub, dataloader_val_sub, eval=False, patience=5, checkpoint_dir='checkpoints/'):
+def train_model_HiddenStates(
+    model,
+    epochs,
+    lr,
+    max_seq_len,
+    d_model,
+    dataloader_train_sub,
+    dataloader_val_sub,
+    eval=False,
+    patience=5,
+    checkpoint_dir='checkpoints/',
+    log_training=False,
+    log_dir=None,
+    experiment_name='transformer',
+):
     device = _training_device()
     model = model.to(device)
     if os.environ.get('USE_MULTI_GPU', '0') == '1' and device.type == 'cuda' and torch.cuda.device_count() > 1:
         model = nn.DataParallel(model)
-        print(f'Training with DataParallel on {torch.cuda.device_count()} GPUs')
+        print(f'Training with DataParallel on {torch.cuda.device_count()} GPUs ({_device_label(device)})')
     else:
-        print(f'Training on {device}')
+        print(f'Training on {_device_label(device)}')
 
     criterion = nn.MSELoss(reduction='none')  # Use MSE loss with no reduction to calculate per-element loss
     optimizer = torch.optim.Adam(model.parameters(), lr=lr)
@@ -866,6 +891,16 @@ def train_model_HiddenStates(model, epochs, lr, max_seq_len, d_model, dataloader
 
     train_loss = []
     epoch_val_loss = []
+
+    tb_writer = None
+    if log_training and log_dir is not None:
+        from pathlib import Path
+
+        from pipeline.training_log import tensorboard_writer
+
+        tb_writer = tensorboard_writer(Path(log_dir), experiment_name=experiment_name)
+        if tb_writer is not None:
+            print(f"[train_model_HiddenStates] TensorBoard -> {Path(log_dir) / experiment_name}")
 
     for epoch in range(epochs):
         running_loss = 0.0
@@ -946,6 +981,10 @@ def train_model_HiddenStates(model, epochs, lr, max_seq_len, d_model, dataloader
             print(f'Epoch {epoch}: train loss = {epoch_loss:.4f}')
             print(f'Epoch {epoch}: validation loss = {epoch_val_loss[-1]:.4f}')
 
+        if tb_writer is not None:
+            tb_writer.add_scalar('loss/train', epoch_loss, epoch)
+            tb_writer.add_scalar('loss/val', epoch_val_loss[-1], epoch)
+
         # Early stopping check
         if epoch_val_loss[-1] < best_val_loss:
             best_val_loss = epoch_val_loss[-1]
@@ -967,6 +1006,24 @@ def train_model_HiddenStates(model, epochs, lr, max_seq_len, d_model, dataloader
         if epochs_without_improvement >= patience:
             print(f"Early stopping triggered at epoch {epoch}")
             break
+
+    if log_training and log_dir is not None:
+        from pathlib import Path
+
+        from pipeline.training_log import plot_transformer_loss, save_transformer_training_csv
+
+        log_path = Path(log_dir)
+        save_transformer_training_csv(train_loss, epoch_val_loss, log_path / "train.csv")
+        plot_transformer_loss(
+            train_loss,
+            epoch_val_loss,
+            log_path / "loss_plot.png",
+            title=experiment_name,
+        )
+        print(f"[train_model_HiddenStates] training logs -> {log_path}")
+
+    if tb_writer is not None:
+        tb_writer.close()
 
     return model, train_loss, epoch_val_loss
   

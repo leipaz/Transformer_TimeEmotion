@@ -30,6 +30,9 @@ llvmlite>=0.44
 PyYAML>=6.0
 requests>=2.32
 prettytable>=3.0
+# TensorBoard still imports pkg_resources (removed in setuptools 82+)
+setuptools>=70,<81
+tensorboard>=2.18,<3
 
 # Jupyter notebooks (.ipynb in HMM/, classification/, etc.)
 ipykernel>=6.29

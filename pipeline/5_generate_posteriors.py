@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Step 5: sliding-window posterior sequences for transformer (trans + class)."""
+"""Step 5: sliding-window posterior sequences (trans for transformer; class optional)."""
 
 from __future__ import annotations
 
@@ -22,8 +22,13 @@ def generate_for_role(cfg: RunConfig, role: str) -> Path:
         raise FileNotFoundError(f"Run step 4 first; missing {norm_path}")
 
     cfg.posteriors_dir.mkdir(parents=True, exist_ok=True)
-    question = cfg.valence_col
-    previous = cfg.posterior_window
+    question = cfg.classification_target() if role == "class" else cfg.valence_col
+    if role == "class" and question not in pd.read_csv(norm_path, nrows=0).columns:
+        raise ValueError(
+            f"Target column '{question}' missing in {norm_path}. "
+            f"Merge questionnaire scores into daily data before class posteriors."
+        )
+    previous = cfg.posterior_window_for(role)
 
     df = pd.read_csv(norm_path)
     df["date"] = pd.to_datetime(df["date"], errors="coerce")
@@ -61,7 +66,7 @@ def generate_for_role(cfg: RunConfig, role: str) -> Path:
             expanded.append(prior[cols])
             group_counter += 1
 
-    out_path = cfg.posterior_path(role)
+    out_path = cfg.posterior_path(role, target_col=question)
     result = pd.concat(expanded, ignore_index=True)
     result["date_time_count"] = result.groupby("id_group").cumcount()
     result.to_csv(out_path, index=False)
@@ -73,14 +78,29 @@ def generate_for_role(cfg: RunConfig, role: str) -> Path:
     return out_path
 
 
-def run(cfg: RunConfig) -> dict[str, Path]:
-    return {role: generate_for_role(cfg, role) for role in ("trans", "class")}
+def run(cfg: RunConfig, *, roles: tuple[str, ...] | None = None) -> dict[str, Path]:
+    if roles is None:
+        roles = ("trans",)
+        if cfg.posterior_window_class is not None:
+            roles = ("trans", "class")
+    return {role: generate_for_role(cfg, role) for role in roles}
 
 
 def parse_args() -> argparse.Namespace:
     p = argparse.ArgumentParser(description="Pipeline step 5: posterior sequences")
     p.add_argument("--stamp", required=True)
-    p.add_argument("--posterior-window", type=int, default=31)
+    p.add_argument(
+        "--posterior-window-trans",
+        type=int,
+        default=50,
+        help="Lookback days for trans split (transformer 30+20 needs 50)",
+    )
+    p.add_argument(
+        "--posterior-window-class",
+        type=int,
+        default=None,
+        help="Lookback days for class split; omit to skip class posteriors",
+    )
     p.add_argument("--valence-col", default="emotions_valence_pred")
     return p.parse_args()
 
@@ -91,7 +111,8 @@ def main() -> None:
         stamp=args.stamp,
         raw_csvs=[],
         assignments_csv="",
-        posterior_window=args.posterior_window,
+        posterior_window_trans=args.posterior_window_trans,
+        posterior_window_class=args.posterior_window_class,
         valence_col=args.valence_col,
     )
     run(cfg)

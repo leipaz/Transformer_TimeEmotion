@@ -49,24 +49,10 @@ data_df=df[data_names]
 # crop the time related variables to 24 hours.
 
 time_features= ['sleep_duration','app_usage_total','location_time_home']
-time_dataset=data_df[time_features]
-
-time_dataset = pd.DataFrame(np.where(time_dataset > 24*60*60, 24*60*60, time_dataset), columns=time_dataset.columns)
-
-#  step count to 30,000 steps per day
-steps_dataset=data_df['steps_steps_total']
-steps_dataset.loc[steps_dataset > 30000] = 30000 
-
-
-# distance to 500 km
-distance_dataset=data_df['location_distance']
-distance_dataset.loc[distance_dataset > 500000] = 500000 
-
-data_df['sleep_duration']=time_dataset['sleep_duration']
-data_df['app_usage_total']=time_dataset['app_usage_total']
-data_df['location_time_home']=time_dataset['location_time_home']
-data_df['steps_steps_total']=steps_dataset
-data_df['location_distance']=distance_dataset
+for col in time_features:
+    data_df[col] = data_df[col].clip(upper=24*60*60)
+data_df['steps_steps_total'] = data_df['steps_steps_total'].clip(upper=30000)
+data_df['location_distance'] = data_df['location_distance'].clip(upper=500000)
 
 # standardized over all patient sequences, 0 mean (SD 1)
 columns_to_standardize = ['steps_steps_total', 'location_distance', 'sleep_duration', 'app_usage_total', 'location_time_home', 'location_clusters_count']

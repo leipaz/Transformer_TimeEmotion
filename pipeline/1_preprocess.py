@@ -30,6 +30,7 @@ def standardize_frames(
     date_col: str,
     valence_col: str,
     max_users: int | None = None,
+    only_user_ids: set[float] | None = None,
 ) -> pd.DataFrame:
     names = [user_col, date_col] + DATA_COLUMNS + [valence_col]
     frames: list[pd.DataFrame] = []
@@ -43,23 +44,18 @@ def standardize_frames(
         frames.append(df[names].copy())
 
     data_df = pd.concat(frames, ignore_index=True)
-    if max_users is not None:
+    if only_user_ids is not None:
+        data_df = data_df[data_df[user_col].isin(only_user_ids)]
+        if data_df.empty:
+            raise ValueError("No rows left after filtering to assignment user ids")
+    elif max_users is not None:
         keep = data_df[user_col].dropna().unique()[:max_users]
         data_df = data_df[data_df[user_col].isin(keep)]
 
-    time_dataset = data_df[TIME_FEATURES]
-    time_dataset = pd.DataFrame(
-        np.where(time_dataset > 24 * 60 * 60, 24 * 60 * 60, time_dataset),
-        columns=time_dataset.columns,
-    )
-    steps = data_df["steps_steps_total"].copy()
-    steps.loc[steps > 30000] = 30000
-    distance = data_df["location_distance"].copy()
-    distance.loc[distance > 500000] = 500000
-
-    data_df[TIME_FEATURES] = time_dataset
-    data_df["steps_steps_total"] = steps
-    data_df["location_distance"] = distance
+    for col in TIME_FEATURES:
+        data_df[col] = data_df[col].clip(upper=24 * 60 * 60)
+    data_df["steps_steps_total"] = data_df["steps_steps_total"].clip(upper=30000)
+    data_df["location_distance"] = data_df["location_distance"].clip(upper=500000)
 
     scaler = StandardScaler()
     data_df[COLUMNS_TO_STANDARDIZE] = scaler.fit_transform(data_df[COLUMNS_TO_STANDARDIZE])
@@ -74,12 +70,20 @@ def run(cfg: RunConfig) -> Path:
 
     out = cfg.standardized_path()
     out.parent.mkdir(parents=True, exist_ok=True)
+    only_ids = None
+    if cfg.assignments_csv:
+        ap = cfg.assignments_path()
+        if ap.is_file():
+            assign = pd.read_csv(ap)
+            only_ids = set(assign["id"].dropna().astype(float))
+            print(f"[1_preprocess] restricting to {len(only_ids)} users from {ap.name}")
     data_df = standardize_frames(
         raw_paths,
         user_col=cfg.user_col,
         date_col=cfg.date_col,
         valence_col=cfg.valence_col,
-        max_users=cfg.max_users,
+        max_users=cfg.max_users if only_ids is None else None,
+        only_user_ids=only_ids,
     )
     data_df.to_csv(out, index=False)
     print(f"[1_preprocess] wrote {out} ({data_df[cfg.user_col].nunique()} users, {len(data_df)} rows)")

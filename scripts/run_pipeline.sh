@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Numbered pipeline: 1_preprocess → 2_split → 3_train_hmm → 4_impute → 5_posteriors
+# Numbered pipeline: 1_preprocess → … → 6_train_transformer → 7_classifiers
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
