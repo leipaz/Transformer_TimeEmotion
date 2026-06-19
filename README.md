@@ -36,12 +36,19 @@ Orchestrator: **`bash scripts/run_pipeline.sh`**
 | 5 | Posterior sequences | CPU | `data/sequences_posteriors/posterior_log_dates_{N}prev_*_{stamp}_*.csv` |
 | 6 | Train transformer (30+20) | **GPU** (if CUDA) | `Transformer_timeseries/models/transformer_30_20_hidden_{stamp}.pt` |
 | 7 | Train classifiers | **CPU** | `classification/models/{clf}_{task}_{N}prev_{stamp}.pkl` |
+| 8 | Export emotion features | CPU | `data/features_export/{stamp}/{task}_{posteriors\|embeddings}_7prev_{stamp}.csv` |
 
-**User phases** (`assignments.csv`: `id`, `phase`):
+**User phases** — either `assignments.csv` (`id`, `phase`) or **`metadata/proyect_vqvae/user_splits.csv`** (`--user-splits`):
 
-- `hmm` — HMM training
-- `trans` — transformer (posterior window **50** days, config 30 encoder + 20 decoder)
-- `class` — classification (posterior window **task-specific**, default **31** days)
+| Source column | Pipeline phase | Role |
+|---------------|----------------|------|
+| `hmm=1` | `hmm` | HMM training |
+| `transformer=1` | `trans` | Transformer (posterior window **50** days, 30+20) |
+| `emotion_inter`, `emotion_intra`, `suicide`, `phq9`, or `whodas` = 1 | `class` | Classification / third group |
+
+Use **`--stamp pvqvae`** so models and CSVs are named `*_pvqvae` (e.g. `hmm_7_states_pvqvae.p`).
+
+Legacy `assignments.csv` (`id`, `phase` = hmm | trans | class) still works with `--assignments`.
 
 Step 5 builds `trans` posteriors always; `class` posteriors only when step 7 runs (or when `--posterior-window-class` is set for step 5).
 
@@ -50,6 +57,29 @@ Step 5 builds `trans` posteriors always; `class` posteriors only when step 7 run
 ## Quick start
 
 ```bash
+# Proyecto VQVAE (user_splits.csv en data/daily_sum/, modelos aparte)
+bash scripts/run_pipeline.sh \
+  --stamp pvqvae \
+  --raw <tu_csv_diario.csv> \
+  --models-dir models/pvqvae \
+  --posterior-window-trans 50 \
+  --posterior-window-class 31 \
+  --steps 1,2,3,4,5,6,7 \
+  --tasks emotion \
+  --classifiers xgb
+```
+
+`user_splits.csv` en `data/daily_sum/` se detecta solo (no hace falta `--user-splits`). Los modelos van a:
+
+```
+models/pvqvae/
+  hmm/hmm_7_states_pvqvae.p
+  transformer/transformer_30_20_hidden_pvqvae.pt
+  classification/xgb_emotion_31prev_7ahead_pvqvae.pkl
+```
+
+```bash
+# Small sim run (assignments.csv)
 bash scripts/run_pipeline.sh \
   --stamp sim01 \
   --raw daily_summary_pyectoJosu.csv \
@@ -79,7 +109,10 @@ bash scripts/run_pipeline.sh --stamp sim01 --steps 7 \
 
 | Flag | Purpose |
 |------|---------|
-| `--stamp` | Run id on all outputs |
+| `--stamp` | Run id on all outputs (e.g. `pvqvae` → `hmm_7_states_pvqvae.p`) |
+| `--assignments` | Step 1–2: `id`, `phase` CSV (alternative to `--user-splits`) |
+| `--user-splits` | Step 1–2: path to `user_splits.csv` (auto: `data/daily_sum/user_splits.csv`) |
+| `--models-dir` | Folder for trained models (e.g. `models/pvqvae`) instead of `HMM/models/`, etc. |
 | `--steps` | Comma-separated `1`–`7` or names (`preprocess`, `train_hmm`, `train_transformer`, `classifiers`, …) |
 | `--posterior-window-trans` | Lookback days for transformer (default **50**) |
 | `--posterior-window-class` | Lookback days for classification (default **31** when step 7 runs) |
@@ -88,7 +121,8 @@ bash scripts/run_pipeline.sh --stamp sim01 --steps 7 \
 | `--classification-n-prev-days` | Step 7: last N days of features (default **7**) |
 | `--cuda-device` | Step 6: e.g. `2` or `0,1` (sets `CUDA_VISIBLE_DEVICES`) |
 | `--log-training` | CSV / plots / TensorBoard under `logs/{stamp}/` |
-| `--use-pretrained-hmm` | Step 3: skip training (smoke tests) |
+| `--feature-formats` | Step 8: `posteriors` (7×7), `embeddings` (7×d_model) |
+| `--feature-input-csv` | Step 8: CSV de entrada (default: dataset PaddedValences del pipeline) |
 
 Alias: `bash scripts/run_classification.sh` = `run_pipeline.sh --steps 7`.
 

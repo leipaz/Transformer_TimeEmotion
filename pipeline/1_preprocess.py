@@ -23,6 +23,19 @@ from pipeline.common import (
 )
 
 
+def _training_user_ids(cfg: RunConfig) -> set[float] | None:
+    if cfg.user_splits_csv:
+        from pipeline.user_splits import training_user_ids
+
+        return training_user_ids(cfg.user_splits_path(), data_dir=cfg.data_dir)
+    if cfg.assignments_csv:
+        ap = cfg.assignments_path()
+        if ap.is_file():
+            assign = pd.read_csv(ap)
+            return set(assign["id"].dropna().astype(float))
+    return None
+
+
 def standardize_frames(
     raw_paths: list[Path],
     *,
@@ -70,13 +83,10 @@ def run(cfg: RunConfig) -> Path:
 
     out = cfg.standardized_path()
     out.parent.mkdir(parents=True, exist_ok=True)
-    only_ids = None
-    if cfg.assignments_csv:
-        ap = cfg.assignments_path()
-        if ap.is_file():
-            assign = pd.read_csv(ap)
-            only_ids = set(assign["id"].dropna().astype(float))
-            print(f"[1_preprocess] restricting to {len(only_ids)} users from {ap.name}")
+    only_ids = _training_user_ids(cfg)
+    if only_ids is not None:
+        src = cfg.user_splits_path().name if cfg.user_splits_csv else cfg.assignments_path().name
+        print(f"[1_preprocess] restricting to {len(only_ids)} users from {src}")
     data_df = standardize_frames(
         raw_paths,
         user_col=cfg.user_col,

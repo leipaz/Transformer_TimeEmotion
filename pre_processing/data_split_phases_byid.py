@@ -19,7 +19,7 @@ from pipeline.common import PHASES, split_filename
 
 def split_by_assignments(
     standardized_csv: str | Path,
-    assignments_csv: str | Path,
+    assignments_csv: str | Path | pd.DataFrame,
     stamp: str,
     *,
     user_col: str = "user",
@@ -35,14 +35,18 @@ def split_by_assignments(
     standardized_csv
         Estandarized daily summary (all users).
     assignments_csv
-        CSV with columns ``id`` and ``phase`` (values: hmm, trans, class).
+        Path to CSV with columns ``id`` and ``phase``, or an assignments DataFrame.
     """
     std_path = Path(standardized_csv)
-    assign_path = Path(assignments_csv)
     out_dir = Path(out_dir or setup_paths.project_path("data", "daily_sum"))
 
     df = pd.read_csv(std_path)
-    assign = pd.read_csv(assign_path)
+    if isinstance(assignments_csv, pd.DataFrame):
+        assign = assignments_csv.copy()
+        assign_path = Path("<assignments>")
+    else:
+        assign_path = Path(assignments_csv)
+        assign = pd.read_csv(assign_path)
 
     for col in (id_col, phase_col):
         if col not in assign.columns:

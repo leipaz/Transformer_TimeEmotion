@@ -41,7 +41,8 @@ class RunConfig:
 
     stamp: str
     raw_csvs: list[str]
-    assignments_csv: str
+    assignments_csv: str = ""
+    user_splits_csv: str = ""
     user_col: str = "user"
     date_col: str = "date_time"
     valence_col: str = "emotions_valence_pred"
@@ -66,6 +67,7 @@ class RunConfig:
     classification_n_prev_days: int = 7
     classification_train_split: float = 0.8
     classification_prediction_day: int = 0
+    models_root: str = ""  # e.g. models/pvqvae → hmm/, transformer/, classification/ under it
     data_dir: Path = field(default_factory=lambda: Path(setup_paths.project_path("data", "daily_sum")))
     logs_dir: Path = field(default_factory=lambda: Path(setup_paths.project_path("logs")))
     posteriors_dir: Path = field(
@@ -86,6 +88,11 @@ class RunConfig:
     def transformer_seq_len(self) -> int:
         return self.transformer_enc_len + self.transformer_dec_len
 
+    def models_base_dir(self) -> Path | None:
+        if not self.models_root:
+            return None
+        return Path(setup_paths.project_path(self.models_root))
+
     def posterior_window_for(self, role: str) -> int:
         if role == "trans":
             return self.posterior_window_trans
@@ -102,6 +109,8 @@ class RunConfig:
         return self.data_dir / f"daily_summary_standardized_{self.stamp}.csv"
 
     def hmm_model_path(self) -> Path:
+        if base := self.models_base_dir():
+            return base / "hmm" / f"hmm_7_states_{self.stamp}.p"
         return self.models_dir / f"hmm_7_states_{self.stamp}.p"
 
     def split_path(self, role: str) -> Path:
@@ -151,11 +160,21 @@ class RunConfig:
         window = self.posterior_window_class or 31
         n_prev = self.classification_n_prev_days
         name = f"{classifier}_{task}_{window}prev_{n_prev}ahead_{self.stamp}.pkl"
+        if base := self.models_base_dir():
+            return base / "classification" / name
         return self.classification_models_dir / name
 
     def assignments_path(self) -> Path:
         p = Path(self.assignments_csv)
         return p if p.is_file() else self.data_dir / self.assignments_csv
+
+    def user_splits_path(self) -> Path:
+        from pipeline.user_splits import resolve_user_splits_path
+
+        return resolve_user_splits_path(
+            self.user_splits_csv or None,
+            data_dir=self.data_dir,
+        )
 
     def hmm_log_dir(self) -> Path:
         return self.logs_dir / self.stamp / "hmm"
@@ -173,10 +192,26 @@ class RunConfig:
         return self.posteriors_dir / name
 
     def transformer_model_path(self) -> Path:
-        return self.transformer_models_dir / f"transformer_30_20_hidden_{self.stamp}.pt"
+        name = f"transformer_30_20_hidden_{self.stamp}.pt"
+        if base := self.models_base_dir():
+            return base / "transformer" / name
+        return self.transformer_models_dir / name
 
     def transformer_checkpoint_dir(self) -> Path:
+        if base := self.models_base_dir():
+            return base / "transformer" / "checkpoints" / self.stamp
         return self.transformer_models_dir / "checkpoints" / self.stamp
+
+    def feature_export_dir(self) -> Path:
+        return Path(setup_paths.project_path("data", "features_export", self.stamp))
+
+    def feature_db_path(self, task: str, fmt: str) -> Path:
+        n_prev = self.classification_n_prev_days
+        return self.feature_export_dir() / f"{task}_{fmt}_{n_prev}prev_{self.stamp}.csv"
+
+    def feature_db_npz_path(self, task: str) -> Path:
+        n_prev = self.classification_n_prev_days
+        return self.feature_export_dir() / f"{task}_features_{n_prev}prev_{self.stamp}.npz"
 
     def artifact_table(self) -> list[tuple[str, Path]]:
         """All generated paths for this stamp (for docs / dry-run checks)."""
