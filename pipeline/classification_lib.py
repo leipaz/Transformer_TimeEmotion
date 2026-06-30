@@ -24,6 +24,27 @@ from classification.basic_functions import dataloaders, metrics_plots
 from Transformer_timeseries.basic_functions import transformers
 from pipeline.classification_tasks import ClassificationTask
 from pipeline.common import DATA_COLUMNS, RunConfig, STATE_COLUMNS
+from pipeline.user_splits import user_ids_with_flag
+
+
+def _task_user_ids(cfg: RunConfig, task: ClassificationTask) -> set[float] | None:
+    if not task.user_split_flag:
+        return None
+    return user_ids_with_flag(
+        task.user_split_flag,
+        cfg.user_splits_csv or None,
+        data_dir=cfg.data_dir,
+    )
+
+
+def _filter_df_by_users(df: pd.DataFrame, user_ids: set[float] | None) -> pd.DataFrame:
+    if user_ids is None:
+        return df
+    if "id" not in df.columns:
+        raise ValueError("dataset must contain column 'id' for user filtering")
+    filtered = df[df["id"].isin(user_ids)].copy()
+    print(f"[classification] filtered to {len(user_ids)} users -> {filtered['id'].nunique()} in data, {len(filtered)} rows")
+    return filtered
 
 _ID_DATE_RENAME = {"user": "id", "date_time": "date"}
 _MASK_RENAME = {
@@ -118,7 +139,7 @@ def prepare_classification_dataset(cfg: RunConfig, task: ClassificationTask) -> 
 
     posterior_path = cfg.posterior_path("class", target_col=task.target_col)
     class_split = cfg.split_path("class")
-    out_path = cfg.classification_dataset_path(target_col=task.target_col)
+    out_path = cfg.classification_dataset_path(target_col=task.target_col, task_name=task.name)
 
     if out_path.is_file():
         print(f"[classification] dataset exists: {out_path}")
@@ -126,6 +147,7 @@ def prepare_classification_dataset(cfg: RunConfig, task: ClassificationTask) -> 
 
     df_post = pd.read_csv(posterior_path)
     df_post["date"] = pd.to_datetime(df_post["date"], errors="coerce")
+    df_post = _filter_df_by_users(df_post, _task_user_ids(cfg, task))
 
     df_std = pd.read_csv(class_split)
     uid = cfg.user_col if cfg.user_col in df_std.columns else "id"

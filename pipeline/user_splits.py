@@ -105,6 +105,19 @@ def training_user_ids(
     return set(assign["id"].dropna().astype(float))
 
 
+def user_ids_with_flag(
+    flag: str,
+    path: str | Path | None = None,
+    *,
+    data_dir: Path | None = None,
+) -> set[float]:
+    """Users with ``flag=1`` in user_splits (e.g. emotion_inter, emotion_intra)."""
+    if flag not in CLASS_FLAG_COLUMNS:
+        raise ValueError(f"Unknown user_splits flag '{flag}'; use one of {CLASS_FLAG_COLUMNS}")
+    df = _normalize_flags(pd.read_csv(resolve_user_splits_path(path, data_dir=data_dir)))
+    return set(df.loc[df[flag] == 1, USER_COL].dropna().astype(float))
+
+
 def split_by_user_splits(
     standardized_csv: str | Path,
     user_splits_csv: str | Path,

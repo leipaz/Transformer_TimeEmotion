@@ -1,0 +1,13 @@
+Feature exports for stamp=vq_vaee_trans (not in git; data/ is gitignored).
+
+Primary path (repo):
+  data/features_export/vq_vaee_trans/
+
+Backup copy (lustre, hardlinks — same bytes as primary):
+  /lustre/uc3m/gts_c3_cluster_1-12/lpaz/Results/Transformer_TimeEmotion/features_export_vq_vaee_trans/
+
+Event label tables:
+  /lustre/uc3m/gts_c3_cluster_1-12/lpaz/Results/Transformer_TimeEmotion/task_event_tables/
+
+Regenerate:
+  bash scripts/submit_steps_8_events.sh

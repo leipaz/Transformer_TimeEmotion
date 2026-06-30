@@ -21,6 +21,8 @@ from pipeline.feature_export_lib import (
     FeatureExportResult,
     export_emotion_features,
 )
+from pipeline.task_event_export_lib import export_task_events
+from pipeline.task_event_specs import get_event_spec, is_event_task
 
 DEFAULT_FORMATS = (POSTERIOR_FMT, EMBEDDING_FMT)
 
@@ -37,25 +39,36 @@ def export_features(
     formats: tuple[str, ...],
     *,
     input_csv: str | None = None,
+    targets_csv: str | None = None,
 ) -> list[FeatureExportRunResult]:
     results: list[FeatureExportRunResult] = []
     if cfg.posterior_window_class is None:
         cfg.posterior_window_class = 31
 
     for task_name in tasks:
-        task = get_task(task_name)
-        cfg.classification_target_col = task.target_col
-        print(
-            f"[8_features] task={task.name} window={cfg.posterior_window_class} "
-            f"n_prev={cfg.classification_n_prev_days} formats={formats}"
-        )
-        export = export_emotion_features(
-            cfg,
-            task,
-            formats=formats,
-            input_csv=input_csv,
-        )
-        results.append(FeatureExportRunResult(task=task.name, exports=[export]))
+        if is_event_task(task_name):
+            spec = get_event_spec(task_name)
+            print(
+                f"[8_features] event task={spec.name} window={cfg.posterior_window_class} "
+                f"n_prev={cfg.classification_n_prev_days} formats={formats}"
+            )
+            export = export_task_events(cfg, spec, formats=formats)
+        else:
+            task = get_task(task_name)
+            cfg.classification_target_col = task.target_col
+            print(
+                f"[8_features] task={task.name} window={cfg.posterior_window_class} "
+                f"n_prev={cfg.classification_n_prev_days} formats={formats} "
+                f"require_target={task.require_target_in_export}"
+            )
+            export = export_emotion_features(
+                cfg,
+                task,
+                formats=formats,
+                input_csv=input_csv,
+                targets_csv=targets_csv,
+            )
+        results.append(FeatureExportRunResult(task=task_name, exports=[export]))
     return results
 
 
@@ -72,6 +85,11 @@ def parse_args() -> argparse.Namespace:
         "--feature-input-csv",
         default="",
         help="Optional PaddedValences / posterior CSV (default: build from pipeline step 7 dataset)",
+    )
+    p.add_argument(
+        "--feature-targets-csv",
+        default="",
+        help="Step 8: external user+date+target CSV to join (for phq9/whodas/...)",
     )
     p.add_argument("--posterior-window-class", type=int, default=31)
     p.add_argument("--classification-n-prev-days", type=int, default=7)
@@ -95,9 +113,11 @@ def main() -> None:
         classification_n_prev_days=args.classification_n_prev_days,
         classification_prediction_day=args.classification_prediction_day,
         models_root=args.models_dir,
+        feature_targets_csv=args.feature_targets_csv,
     )
     input_csv = args.feature_input_csv or None
-    export_features(cfg, tasks, formats, input_csv=input_csv)
+    targets_csv = args.feature_targets_csv or None
+    export_features(cfg, tasks, formats, input_csv=input_csv, targets_csv=targets_csv)
 
 
 if __name__ == "__main__":

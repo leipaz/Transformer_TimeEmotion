@@ -67,6 +67,7 @@ class RunConfig:
     classification_n_prev_days: int = 7
     classification_train_split: float = 0.8
     classification_prediction_day: int = 0
+    feature_targets_csv: str = ""  # step 8: optional user+date+target from external DB
     models_root: str = ""  # e.g. models/pvqvae → hmm/, transformer/, classification/ under it
     data_dir: Path = field(default_factory=lambda: Path(setup_paths.project_path("data", "daily_sum")))
     logs_dir: Path = field(default_factory=lambda: Path(setup_paths.project_path("logs")))
@@ -143,13 +144,16 @@ class RunConfig:
     def posterior_discarded_path(self, role: str, target_col: str | None = None) -> Path:
         return Path(str(self.posterior_path(role, target_col=target_col)).replace(".csv", "_DESCARTADAS.csv"))
 
-    def classification_dataset_path(self, target_col: str | None = None) -> Path:
+    def classification_dataset_path(
+        self, target_col: str | None = None, *, task_name: str | None = None
+    ) -> Path:
         if self.posterior_window_class is None:
             raise ValueError("posterior_window_class must be set for classification")
         window = self.posterior_window_class
         col = target_col or self.classification_target()
         stem = f"{self.impute_stem('class')}_imp_normalizedprobs_log_fechasseguidas"
-        name = f"posterior_log_dates_{window}prev_{stem}_{col}_PaddedValences.csv"
+        task_suffix = f"_{task_name}" if task_name else ""
+        name = f"posterior_log_dates_{window}prev_{stem}_{col}_PaddedValences{task_suffix}.csv"
         return self.posteriors_dir / name
 
     def classification_xy_path(self, task: str, xy: str, split: str) -> Path:

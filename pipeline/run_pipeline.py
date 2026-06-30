@@ -107,6 +107,7 @@ def run_pipeline(
     classification_classifiers: tuple[str, ...],
     feature_formats: tuple[str, ...] = ("posteriors", "embeddings"),
     feature_input_csv: str | None = None,
+    feature_targets_csv: str | None = None,
 ) -> None:
     order = ["1", "2", "3", "4", "5", "6", "7", "8"]
     for key in order:
@@ -134,6 +135,7 @@ def run_pipeline(
                 classification_tasks,
                 feature_formats,
                 input_csv=feature_input_csv,
+                targets_csv=feature_targets_csv,
             )
     print("[pipeline] finished steps:", ",".join(steps))
 
@@ -232,6 +234,11 @@ def parse_args() -> argparse.Namespace:
         default="",
         help="Step 8: optional input CSV (PaddedValences); default builds from pipeline",
     )
+    p.add_argument(
+        "--feature-targets-csv",
+        default="",
+        help="Step 8: external user+date+target CSV to join (for phq9/whodas/...)",
+    )
     return p.parse_args()
 
 
@@ -301,6 +308,7 @@ def main() -> None:
         f.strip().lower() for f in args.feature_formats.split(",") if f.strip()
     )
     feature_input_csv = args.feature_input_csv or None
+    feature_targets_csv = args.feature_targets_csv or None
 
     cfg.classification_prediction_day = args.classification_prediction_day
 
@@ -319,6 +327,7 @@ def main() -> None:
         classification_classifiers=classification_classifiers,
         feature_formats=feature_formats,
         feature_input_csv=feature_input_csv,
+        feature_targets_csv=feature_targets_csv,
     )
 
 

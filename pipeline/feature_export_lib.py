@@ -133,14 +133,57 @@ def _resolve_input_dataset(cfg: RunConfig, task: ClassificationTask, input_csv: 
     return prepare_classification_dataset(cfg, task)
 
 
+def _load_external_targets(path: str | Path) -> pd.DataFrame:
+    """CSV with user (or id), date, and optional target for joining after export."""
+    p = Path(path)
+    if not p.is_file():
+        raise FileNotFoundError(f"feature targets CSV not found: {path}")
+    df = pd.read_csv(p)
+    uid = "user" if "user" in df.columns else "id"
+    if uid not in df.columns or "date" not in df.columns:
+        raise ValueError(f"{path} must contain user/id and date columns")
+    out = df.rename(columns={uid: "user"}).copy()
+    out["date"] = pd.to_datetime(out["date"], errors="coerce")
+    if "target" not in out.columns:
+        # use first non-key column as target
+        extra = [c for c in out.columns if c not in ("user", "date")]
+        if not extra:
+            raise ValueError(f"{path} needs a target column or extra label column")
+        out = out.rename(columns={extra[0]: "target"})
+    return out[["user", "date", "target"]].drop_duplicates(subset=["user", "date"])
+
+
+def _attach_targets(meta_df: pd.DataFrame, targets_df: pd.DataFrame | None) -> pd.DataFrame:
+    meta = meta_df.copy()
+    meta["date"] = pd.to_datetime(meta["date"], errors="coerce")
+    if targets_df is None:
+        if "target" not in meta.columns:
+            meta["target"] = np.nan
+        return meta
+    merged = meta.merge(targets_df, on=["user", "date"], how="left", suffixes=("_daily", ""))
+    if "target" in merged.columns and "target_daily" in merged.columns:
+        merged["target"] = merged["target"].fillna(merged["target_daily"])
+        merged = merged.drop(columns=["target_daily"])
+    print(
+        f"[8_features] external targets: {merged['target'].notna().sum()}/{len(merged)} rows matched"
+    )
+    return merged
+
+
 def export_emotion_features(
     cfg: RunConfig,
     task: ClassificationTask,
     *,
     formats: tuple[str, ...],
     input_csv: str | None = None,
+    targets_csv: str | None = None,
 ) -> FeatureExportResult:
-    """One row per registered emotion: last N days × 7 posteriors and/or N × d_model embeddings."""
+    """One row per (user, date): last N days of posteriors and/or embeddings.
+
+    Columns always include ``user`` and ``date`` (target day). For tasks with
+    ``require_target_in_export=True``, only days with a valid in-dataset label are kept.
+    Otherwise every full posterior window is exported; join labels with ``targets_csv``.
+    """
     unknown = set(formats) - FEATURE_FORMATS
     if unknown:
         raise ValueError(f"unknown feature formats {unknown}; use posteriors, embeddings")
@@ -153,6 +196,9 @@ def export_emotion_features(
     enc_len = cfg.transformer_enc_len
     seq_len = cfg.transformer_seq_len
     target_col = task.target_col if task.target_col in pd.read_csv(dataset_path, nrows=0).columns else "valence"
+    external_targets = _load_external_targets(targets_csv) if targets_csv else None
+    if external_targets is not None and not task.require_target_in_export:
+        print(f"[8_features] will join external targets from {targets_csv}")
 
     df = pd.read_csv(dataset_path)
     if "id" not in df.columns:
@@ -170,18 +216,22 @@ def export_emotion_features(
     window_enc: list[np.ndarray] = []
     window_dec: list[np.ndarray] = []
     window_tgt: list[np.ndarray] = []
-    targets: list[int] = []
     batch_size = 32
 
     for user_id, user_df in df.groupby("id", sort=False):
         user_df = user_df.reset_index(drop=True)
         for end_idx in range(len(user_df)):
-            raw_y = user_df.iloc[end_idx][target_col]
-            if pd.isna(raw_y) or float(raw_y) < 0:
-                continue
-            y, valid = task.transform_labels(np.array([raw_y]))
-            if not valid[0]:
-                continue
+            target_day = user_df.iloc[end_idx]["date"]
+            label: float | int | None = None
+
+            if task.require_target_in_export:
+                raw_y = user_df.iloc[end_idx][target_col]
+                if pd.isna(raw_y) or float(raw_y) < 0:
+                    continue
+                y, valid = task.transform_labels(np.array([raw_y]))
+                if not valid[0]:
+                    continue
+                label = int(y[0])
 
             start_idx = end_idx - window_size + 1
             if start_idx < 0:
@@ -192,20 +242,16 @@ def export_emotion_features(
 
             states = window[STATE_COLUMNS].to_numpy(dtype=np.float32)
             enc, dec, tgt = _pad_decoder_tensors(states, enc_len, seq_len)
-            rows_meta.append(
-                {
-                    "user_id": user_id,
-                    "date": user_df.iloc[end_idx]["date"],
-                    "target": int(y[0]),
-                }
-            )
+            row: dict = {"user": user_id, "date": target_day}
+            if label is not None:
+                row["target"] = label
+            rows_meta.append(row)
             window_enc.append(enc)
             window_dec.append(dec)
             window_tgt.append(tgt)
-            targets.append(int(y[0]))
 
     if not rows_meta:
-        raise ValueError(f"No valid emotion rows found in {dataset_path} for task '{task.name}'")
+        raise ValueError(f"No export rows for task '{task.name}' in {dataset_path}")
 
     posterior_blocks: list[np.ndarray] = []
     embedding_blocks: list[np.ndarray] = []
@@ -235,7 +281,7 @@ def export_emotion_features(
     out_dir = cfg.feature_export_dir()
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    meta_df = pd.DataFrame(rows_meta)
+    meta_df = _attach_targets(pd.DataFrame(rows_meta), external_targets)
     posteriors_path: Path | None = None
     embeddings_path: Path | None = None
 
@@ -263,10 +309,11 @@ def export_emotion_features(
 
     npz_path = cfg.feature_db_npz_path(task.name)
     npz_payload: dict[str, np.ndarray] = {
-        "user_id": meta_df["user_id"].to_numpy(),
+        "user": meta_df["user"].to_numpy(),
         "date": meta_df["date"].astype(str).to_numpy(),
-        "target": np.asarray(targets, dtype=np.int64),
     }
+    if "target" in meta_df.columns:
+        npz_payload["target"] = meta_df["target"].to_numpy()
     if POSTERIOR_FMT in formats:
         npz_payload["posteriors_7x7"] = np.stack(posterior_blocks, axis=0)
     if EMBEDDING_FMT in formats:
